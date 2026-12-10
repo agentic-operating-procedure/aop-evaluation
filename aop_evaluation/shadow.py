@@ -146,7 +146,10 @@ def shadow_evaluate(aop_path: str, cases_path: str, harness_home: str, actions: 
                     sys.modules["aop_harness_shadow.expression"].evaluate,
                 )
                 if authorised:
-                    agree = True
+                    # The action is intentionally different from the historical
+                    # human authority, but the exact delta is ratified. Keep it
+                    # visible and outside the agreement denominator.
+                    agree = None
                     deviation = "authorized"
                 elif human == "not-performed":
                     agree = agent == "prohibited"
@@ -185,13 +188,14 @@ def shadow_evaluate(aop_path: str, cases_path: str, harness_home: str, actions: 
         "cohort": cohort_label,
         "claim_class": "rule-fidelity" if cohort_label == "development" else "generalisation",
         "cases": len({r["case_id"] for r in results}),
+        "action_observations": len(results),
         "comparisons": len(decided),
         "agreement_rate": round(len(agreements) / len(decided), 3) if decided else None,
         "authority_violations": [r for r in results if r.get("deviation") == "violation"],
         "authorized_deltas": [r for r in results if r.get("deviation") == "authorized"],
         "conservative_deviations": [r for r in results if r.get("deviation") == "conservative"],
-        "unmatched": [r for r in results if r["agreement"] is None],
-        "deviation_summary": dict(Counter(r.get("deviation") or "match" for r in results if r.get("agreement") is not None)),
+        "unmatched": [r for r in results if r["agreement"] is None and r.get("deviation") is None],
+        "deviation_summary": dict(Counter(r.get("deviation") or "match" for r in results if r.get("agreement") is not None or r.get("deviation") == "authorized")),
         "per_case": results,
     }
     return report
