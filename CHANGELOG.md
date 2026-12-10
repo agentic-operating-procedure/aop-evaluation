@@ -6,6 +6,7 @@ All notable changes to this repository are documented here. Format follows [Keep
 
 ### Changed
 
+- Shadow evaluation now recognises condition-scoped, governance-referenced authority deltas explicitly ratified in the compiled AOP. These are reported separately from unapproved authority violations and remain visible in per-case results.
 - Licence switched from MIT to Apache-2.0 (CR-046).
 
 ## [0.3.0] - 2026-11-05
