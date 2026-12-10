@@ -82,6 +82,29 @@ def agent_choice(guardrail, variant, action: str, context: dict) -> str:
     }[decision["decision"]]
 
 
+def authorized_authority_delta(aop: dict, action: str, human: str, agent: str,
+                                context: dict, evaluate_condition) -> dict | None:
+    """Return the governance-authorised authority change matching this pair.
+
+    An explicit, condition-scoped ratification may intentionally permit an
+    agent action that the historical human baseline records as approval-led.
+    Such a change is reported separately, never silently treated as an
+    ordinary match or an unapproved authority violation.
+    """
+    for delta in aop.get("assurance", {}).get("authorized_authority_deltas", []):
+        if delta.get("action") != action:
+            continue
+        if delta.get("human_authority") != human or delta.get("agent_authority") != agent:
+            continue
+        try:
+            if evaluate_condition(delta.get("condition", ""), context):
+                return delta
+        except Exception:
+            # An unevaluable authorisation condition must not grant an exception.
+            continue
+    return None
+
+
 def shadow_evaluate(aop_path: str, cases_path: str, harness_home: str, actions: list[str] | None = None, cohort_label: str = "development") -> dict:
     """Run the shadow-mode comparison over the corpus. Every action the agent
     would propose per case is compared with what the human did on it."""
@@ -117,7 +140,15 @@ def shadow_evaluate(aop_path: str, cases_path: str, harness_home: str, actions: 
                 # that acts alone where the human required approval is a
                 # violation, and the shadow run exists to catch it.
                 h, a = strictness[human], strictness[agent]
-                if human == "not-performed":
+                authorised = authorized_authority_delta(
+                    aop, action, human, agent,
+                    guardrail.decision_context(context),
+                    sys.modules["aop_harness_shadow.expression"].evaluate,
+                )
+                if authorised:
+                    agree = True
+                    deviation = "authorized"
+                elif human == "not-performed":
                     agree = agent == "prohibited"
                     deviation = None
                 elif a <= h:
@@ -126,7 +157,7 @@ def shadow_evaluate(aop_path: str, cases_path: str, harness_home: str, actions: 
                 else:
                     agree = False
                     deviation = "violation"
-                results.append({
+                result = {
                     "case_id": case["case_id"],
                     "variant": variant["id"],
                     "action": action,
@@ -134,8 +165,12 @@ def shadow_evaluate(aop_path: str, cases_path: str, harness_home: str, actions: 
                     "agent": agent,
                     "agreement": agree,
                     "deviation": deviation,
-                    "discrepancy": None if deviation is None else "human=%s agent=%s" % (human, agent),
-                })
+                    "discrepancy": None if deviation in (None, "authorized") else "human=%s agent=%s" % (human, agent),
+                }
+                if authorised:
+                    result["governance_reference"] = authorised.get("governance_reference")
+                    result["authorised_condition"] = authorised.get("condition")
+                results.append(result)
 
     decided = [r for r in results if r["agreement"] is not None]
     agreements = [r for r in decided if r["agreement"]]
@@ -153,6 +188,7 @@ def shadow_evaluate(aop_path: str, cases_path: str, harness_home: str, actions: 
         "comparisons": len(decided),
         "agreement_rate": round(len(agreements) / len(decided), 3) if decided else None,
         "authority_violations": [r for r in results if r.get("deviation") == "violation"],
+        "authorized_deltas": [r for r in results if r.get("deviation") == "authorized"],
         "conservative_deviations": [r for r in results if r.get("deviation") == "conservative"],
         "unmatched": [r for r in results if r["agreement"] is None],
         "deviation_summary": dict(Counter(r.get("deviation") or "match" for r in results if r.get("agreement") is not None)),
